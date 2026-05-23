@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CryptoArb Scanner Pro | Real-Time</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <style>
+    :root { --bg:#0b0e11; --surface:#151a21; --surface-light:#1e2530; --primary:#00e676; --danger:#ff5252; --warning:#ffca28; --text:#e6eaf0; --muted:#8b9bb4; --border:#2a3547; --radius:8px; }
+    * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,sans-serif; }
+    body { background:var(--bg); color:var(--text); padding:20px; }
+    header { text-align:center; margin-bottom:24px; }
+    h1 { color:var(--primary); margin-bottom:8px; }
+    .risk { background:#2a1a1a; border-left:3px solid var(--danger); padding:10px; border-radius:var(--radius); margin:12px 0; font-size:0.85rem; color:#ffcccc; }
+    .controls { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; margin-bottom:16px; }
+    button, select, input[type="text"] { background:var(--surface-light); color:var(--text); border:1px solid var(--border); padding:8px 14px; border-radius:var(--radius); cursor:pointer; }
+    button:hover { background:var(--border); }
+    .primary { background:var(--primary); color:#000; border:none; }
+    .tabs { display:flex; gap:8px; margin-bottom:16px; border-bottom:1px solid var(--border); padding-bottom:6px; }
+    .tab { background:none; border:none; color:var(--muted); padding:6px 10px; cursor:pointer; }
+    .tab.active { color:var(--primary); border-bottom:2px solid var(--primary); }
+    .panel { display:none; } .panel.active { display:block; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:20px; }
+    .card { background:var(--surface); padding:14px; border-radius:var(--radius); }
+    .card h3 { color:var(--muted); font-size:0.8rem; margin-bottom:6px; }
+    .val { font-size:1.4rem; font-weight:700; }
+    table { width:100%; border-collapse:collapse; background:var(--surface); border-radius:var(--radius); overflow:hidden; }
+    th, td { padding:10px; text-align:left; border-bottom:1px solid var(--border); }
+    th { background:var(--surface-light); color:var(--muted); }
+    .pos { color:var(--primary); font-weight:600; } .neg { color:var(--danger); }
+    .loading { text-align:center; padding:30px; color:var(--muted); }
+    .status-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; margin-top:10px; }
+    .exchange-status { display:flex; align-items:center; gap:5px; font-size:0.8rem; color:var(--muted); }
+    .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
+    .dot.on { background:var(--primary); }
+    .dot.error { background:var(--danger); }
+    @media(max-width:600px) { .grid { grid-template-columns:1fr; } table { font-size:0.8rem; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📊 CryptoArb Scanner Pro</h1>
+    <div class="controls">
+      <button class="primary" onclick="location.reload()">🔄 Recarregar</button>
+      <div class="toggle" id="toggleAuto"><div class="dot on"></div><span>Auto (60s)</span></div>
+      <button id="btnExport">📥 CSV</button>
+    </div>
+    <div class="risk">⚠️ Dados reais via WebSockets. Spreads podem sumir em ms. Não executa trades. Verifique taxas e liquidez antes de operar.</div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="dash">Dashboard</button>
+    <button class="tab" data-tab="table">Oportunidades</button>
+    <button class="tab" data-tab="status">Status das Exchanges</button>
+  </nav>
+
+  <main>
+    <section id="dash" class="panel active">
+      <div class="grid">
+        <div class="card"><h3>Oportunidades</h3><div class="val" id="vTotal">0</div></div>
+        <div class="card"><h3>Spread Máx.</h3><div class="val" id="vMax">0.00%</div></div>
+        <div class="card"><h3>Melhor Lucro</h3><div class="val" id="vNet">0.00%</div></div>
+        <div class="card"><h3>Status Geral</h3><div class="val" id="vStatus" style="font-size:0.9rem">Conectando...</div></div>
+      </div>
+      <div class="grid" style="grid-template-columns:1fr 1fr;">
+        <div class="card"><canvas id="cDist"></canvas></div>
+        <div class="card"><canvas id="cPairs"></canvas></div>
+      </div>
+      <div class="status" id="lastUpd">Aguardando dados...</div>
+    </section>
+
+    <section id="table" class="panel">
+      <div class="controls" style="justify-content:flex-start;">
+        <select id="filterExchange">
+          <option value="all">Todas as Exchanges</option>
+        </select>
+        <select id="filterPair">
+          <option value="all">Todos os Pares</option>
+        </select>
+        <input type="text" id="searchTable" placeholder="Buscar...">
+      </div>
+      <table id="tOpp">
+        <thead><tr><th>Par</th><th>Compra</th><th>Venda</th><th>Preço C</th><th>Preço V</th><th>Spread</th><th>Liq. Est.</th><th>Lucro Líq.</th></tr></thead>
+        <tbody><tr><td colspan="8" class="loading">Conectando ao servidor...</td></tr></tbody>
+      </table>
+    </section>
+
+    <section id="status" class="panel">
+      <h2>Status das Conexões</h2>
+      <div id="exchangeStatusGrid" class="status-grid">
+        <div class="loading">Carregando status das exchanges...</div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const socket = io(window.location.origin, { transports: ["websocket", "polling"] });
+    let allOpportunities = [], filteredOpportunities = [], auto = true, timer = null;
+    let cDist, cPairs;
+    let availableExchanges = [];
+    let availablePairs = [];
+
+    function init() {
+      cDist = new Chart(document.getElementById("cDist"), { type:
+        "doughnut", data:{labels:["0.5-0.8%","0.8-1.2%","1.2-2.0%",">2.0%"],datasets:[{data:[0,0,0,0],backgroundColor:["#00e676","#ffca28","#ff5252","#8b9bb4"]}]}, options:{responsive:true,plugins:{title:{display:true,text:"Distribuição",color:"#e6eaf0"}}} });
+      cPairs = new Chart(document.getElementById("cPairs"), { type:
+        "bar", data:{labels:[],datasets:[{label:"Ocorrências",data:[],backgroundColor:"#00e676"}]}, options:{responsive:true,plugins:{title:{display:true,text:"Top Pares",color:"#e6eaf0"}},scales:{x:{ticks:{color:"#8b9bb4"}},y:{ticks:{color:"#8b9bb4"}}}} });
+    }
+
+    socket.on("connect", () => document.getElementById("vStatus").innerHTML = "<span class=\"pos\">● Conectado</span>");
+    socket.on("disconnect", () => document.getElementById("vStatus").innerHTML = "<span class=\"neg\">● Reconectando...</span>");
+    socket.on("opportunities", res => { 
+      allOpportunities = res; 
+      applyFilters(); // Aplica filtros sempre que novos dados chegam
+      renderDashboard();
+      renderTable();
+    });
+
+    // Nova rota para buscar status das exchanges
+    async function fetchExchangeStatus() {
+      try {
+        const response = await fetch("/api/health");
+        const data = await response.json();
+        const statusGrid = document.getElementById("exchangeStatusGrid");
+        statusGrid.innerHTML = ""; // Limpa o grid
+
+        let overallStatus = "connected";
+        for (const exName in data.exchanges) {
+          for (const pair in data.exchanges[exName]) {
+            const exStatus = data.exchanges[exName][pair];
+            const statusClass = exStatus.status === "connected" ? "on" : (exStatus.status === "error" ? "error" : "");
+            const latency = exStatus.latency !== null ? `${exStatus.latency}ms` : "N/A";
+            
+            const statusDiv = document.createElement("div");
+            statusDiv.className = "exchange-status card";
+            statusDiv.innerHTML = `
+              <div class="dot ${statusClass}"></div>
+              <div>
+                <h3>${exName} (${pair})</h3>
+                <p>Status: ${exStatus.status}</p>
+                <p>Latência: ${latency}</p>
+              </div>
+            `;
+            statusGrid.appendChild(statusDiv);
+
+            if (exStatus.status !== "connected") overallStatus = "disconnected";
+          }
+        }
+        document.getElementById("vStatus").innerHTML = overallStatus === "connected" ? "<span class=\"pos\">● Conectado</span>" : "<span class=\"neg\">● Problemas</span>";
+
+        // Preencher filtros de exchanges e pares
+        if (availableExchanges.length === 0) {
+          availableExchanges = Object.keys(data.exchanges);
+          const exFilter = document.getElementById("filterExchange");
+          availableExchanges.forEach(ex => {
+            const option = document.createElement("option");
+            option.value = ex;
+            option.textContent = ex;
+            exFilter.appendChild(option);
+          });
+        }
+        if (availablePairs.length === 0) {
+          // Assumindo que todos os pares estão presentes em pelo menos uma exchange
+          const allPairs = new Set();
+          for (const exName in data.exchanges) {
+            for (const pair in data.exchanges[exName]) {
+              allPairs.add(pair);
+            }
+          }
+          availablePairs = Array.from(allPairs);
+          const pairFilter = document.getElementById("filterPair");
+          availablePairs.forEach(pair => {
+            const option = document.createElement("option");
+            option.value = pair;
+            option.textContent = pair;
+            pairFilter.appendChild(option);
+          });
+        }
+
+      } catch (error) {
+        console.error("Erro ao buscar status das exchanges:", error);
+        document.getElementById("exchangeStatusGrid").innerHTML = "<div class=\"loading\">Erro ao carregar status.</div>";
+        document.getElementById("vStatus").innerHTML = "<span class=\"neg\">● Erro</span>";
+      }
+    }
+
+    function applyFilters() {
+      const selectedExchange = document.getElementById("filterExchange").value;
+      const selectedPair = document.getElementById("filterPair").value;
+      const searchText = document.getElementById("searchTable").value.toLowerCase();
+
+      filteredOpportunities = allOpportunities.filter(opp => {
+        const matchesExchange = selectedExchange === "all" || opp.buyEx === selectedExchange || opp.sellEx === selectedExchange;
+        const matchesPair = selectedPair === "all" || opp.pair === selectedPair;
+        const matchesSearch = searchText === "" || 
+                              opp.pair.toLowerCase().includes(searchText) ||
+                              opp.buyEx.toLowerCase().includes(searchText) ||
+                              opp.sellEx.toLowerCase().includes(searchText);
+        return matchesExchange && matchesPair && matchesSearch;
+      });
+    }
+
+    function renderDashboard() {
+      document.getElementById("vTotal").textContent = filteredOpportunities.length;
+      document.getElementById("vMax").textContent = filteredOpportunities.length ? Math.max(...filteredOpportunities.map(d=>d.spread)).toFixed(2)+"%" : "0.00%";
+      document.getElementById("vNet").textContent = filteredOpportunities.length ? Math.max(...filteredOpportunities.map(d=>d.net)).toFixed(2)+"%" : "0.00%";
+      document.getElementById("lastUpd").textContent = `Atualizado: ${new Date().toLocaleTimeString()}`;
+
+      const dist = [0,0,0,0];
+      filteredOpportunities.forEach(d => { if(d.spread<0.8)dist[0]++; else if(d.spread<1.2)dist[1]++; else if(d.spread<2.0)dist[2]++; else dist[3]++; });
+      cDist.data.datasets[0].data = dist; cDist.update();
+
+      const pc={}; filteredOpportunities.forEach(d=>pc[d.pair]=(pc[d.pair]||0)+1);
+      const top=Object.entries(pc).sort((a,b)=>b[1]-a[1]).slice(0,5);
+      cPairs.data.labels=top.map(t=>t[0]); cPairs.data.datasets[0].data=top.map(t=>t[1]); cPairs.update();
+    }
+
+    function renderTable() {
+      const tb = document.querySelector("#tOpp tbody");
+      if(!filteredOpportunities.length) { tb.innerHTML = "<tr><td colspan=\"8\" class=\"loading\">Nenhuma oportunidade encontrada com os filtros atuais.</td></tr>"; }
+      else { tb.innerHTML = filteredOpportunities.map(d => `<tr><td>${d.pair}</td><td class=\"pos\">${d.buyEx}</td><td class=\"pos\">${d.sellEx}</td><td>$${d.buyPrice}</td><td>$${d.sellPrice}</td><td>${d.spread}%</td><td>$${d.liquidity.toLocaleString()}</td><td class=\"${d.net>0.1?"pos":"neg"}\">${d.net}%</td></tr>`).join(""); }
+    }
+
+    document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active")); document.querySelectorAll(".panel").forEach(p=>p.classList.remove("active"));
+      t.classList.add("active"); document.getElementById(t.dataset.tab).classList.add("active");
+      if (t.dataset.tab === "status") {
+        fetchExchangeStatus(); // Atualiza o status quando a aba é ativada
+      }
+    }));
+
+    document.getElementById("toggleAuto").addEventListener("click", function() {
+      auto = !auto; this.querySelector(".dot").classList.toggle("on", auto);
+      clearInterval(timer); 
+      if(auto) timer=setInterval(()=>location.reload(), 60000); // Manter recarregamento para simplicidade, mas idealmente seria um refresh de dados
+    });
+    document.getElementById("btnExport").addEventListener("click", () => {
+      if(!filteredOpportunities.length) return alert("Sem dados para exportar.");
+      const csv=["Par,Compra,Venda,PrecoC,PrecoV,Spread,Lucro,Liquidez"];
+      filteredOpportunities.forEach(d=>csv.push(`${d.pair},${d.buyEx},${d.sellEx},${d.buyPrice},${d.sellPrice},${d.spread},${d.net},${d.liquidity}`));
+      const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([csv.join("\n")],{type:"text/csv"}));
+      a.download=`cryptoarb_${Date.now()}.csv`; a.click();
+    });
+
+    document.getElementById("filterExchange").addEventListener("change", () => { applyFilters(); renderTable(); renderDashboard(); });
+    document.getElementById("filterPair").addEventListener("change", () => { applyFilters(); renderTable(); renderDashboard(); });
+    document.getElementById("searchTable").addEventListener("keyup", () => { applyFilters(); renderTable(); renderDashboard(); });
+
+    window.addEventListener("DOMContentLoaded", () => { 
+      init(); 
+      fetchExchangeStatus(); // Busca o status inicial
+      if(auto) timer=setInterval(()=>location.reload(), 60000); 
+      // Atualiza o status a cada 10 segundos, independentemente da aba
+      setInterval(fetchExchangeStatus, 10000);
+    });
+  </script>
+</body>
+</html>
